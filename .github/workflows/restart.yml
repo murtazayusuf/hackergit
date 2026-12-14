@@ -1,0 +1,43 @@
+# Manual recovery: shows the server's state, then starts it if stopped or reboots it if it's frozen.
+name: Restart server
+on:
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  INSTANCE: hackergit
+jobs:
+  restart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: State, start or reboot
+        run: |
+          set -euo pipefail
+          aws lightsail get-instance --instance-name "$INSTANCE" \
+            --query 'instance.{state:state.name,ip:publicIpAddress,bundle:bundleId}' --output table
+          aws lightsail get-instance-state --instance-name "$INSTANCE" --output text
+          echo "== Status checks (last 24 h, failures only)"
+          for m in StatusCheckFailed_Instance StatusCheckFailed_System; do
+            aws lightsail get-instance-metric-data --instance-name "$INSTANCE" --metric-name $m --period 3600 \
+              --start-time "$(date -u -d '-24 hours' +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --unit Count \
+              --statistics Maximum --output json | jq -r --arg m $m '.metricData | sort_by(.timestamp) | .[] | select(.maximum > 0) | "\($m) \(.timestamp)"'
+          done
+          STATE=$(aws lightsail get-instance-state --instance-name "$INSTANCE" --query 'state.name' --output text)
+          if [ "$STATE" = stopped ]; then
+            echo "Starting the server..."; aws lightsail start-instance --instance-name "$INSTANCE" >/dev/null
+          elif [ "$STATE" = running ]; then
+            echo "Server is running but not answering: rebooting..."; aws lightsail reboot-instance --instance-name "$INSTANCE" >/dev/null
+          else
+            echo "Server is $STATE; not touching it."
+          fi
+          for _ in $(seq 1 60); do
+            sleep 10
+            if curl -fsS -m 10 -o /dev/null "https://hackergit.org/healthz?restart=$GITHUB_RUN_ID"; then echo "Site is up."; exit 0; fi
+          done
+          echo "::error::Site still not answering after 10 minutes."; exit 1
