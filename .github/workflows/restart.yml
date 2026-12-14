@@ -1,7 +1,13 @@
-# Manual recovery: shows the server's state, then starts it if stopped or reboots it if it's frozen.
+# Recovery: runs every 10 minutes and on demand. A scheduled run does nothing unless the site is down.
+# It shows the server's state, then starts it if stopped or reboots it if it's frozen.
 name: Restart server
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+concurrency:
+  group: restart
+  cancel-in-progress: false
 permissions:
   id-token: write
   contents: read
@@ -12,11 +18,22 @@ jobs:
   restart:
     runs-on: ubuntu-latest
     steps:
-      - uses: aws-actions/configure-aws-credentials@v4
+      - name: Is the site down?
+        id: probe
+        run: |
+          if [ "${{ github.event_name }}" != schedule ]; then echo down=1 >> $GITHUB_OUTPUT; exit 0; fi
+          for i in 1 2 3; do
+            if curl -fsS -m 20 -o /dev/null "https://hackergit.org/healthz?watchdog=$GITHUB_RUN_ID-$i"; then echo "Site is up."; echo down=0 >> $GITHUB_OUTPUT; exit 0; fi
+            sleep 30
+          done
+          echo "::warning::Site failed 3 health checks; recovering."; echo down=1 >> $GITHUB_OUTPUT
+      - if: steps.probe.outputs.down == '1'
+        uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
       - name: State, start or reboot
+        if: steps.probe.outputs.down == '1'
         run: |
           set -euo pipefail
           aws lightsail get-instance --instance-name "$INSTANCE" \
