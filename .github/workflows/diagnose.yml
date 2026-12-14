@@ -34,7 +34,8 @@ jobs:
           if [[ "$K" == -----BEGIN* ]]; then printf '%s\n' "$K" > ~/.ssh/k; else printf '%s' "$K" | base64 -d > ~/.ssh/k; fi
           chmod 600 ~/.ssh/k
           ssh -i ~/.ssh/k -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 ubuntu@"$IP" '
-            uptime; echo; free -m; echo; top -bn1 -o %CPU | head -25; echo
+            uptime; echo; free -m; echo; df -h / /var/lib/hackergit; echo; top -bn1 -o %CPU | head -25; echo
+            echo "== Previous boot (last 60 lines)"; sudo journalctl -b -1 --no-pager | grep -iE "oom|out of memory|killed process|no space|i/o error|hung|blocked for|panic|hackergit" | tail -60; echo
             ls -la /var/lib/hackergit/ 2>/dev/null; echo
             sudo journalctl -u hackergit --since "-30 min" --no-pager | tail -60'
           rm -f ~/.ssh/k
