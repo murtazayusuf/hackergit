@@ -708,11 +708,13 @@ async function renderRepo(key) {
   if (token !== navToken) return;
   if (!d) { view.innerHTML = `<div class="page"><h1 class="mono">${esc(key)}</h1><p>This repo hasn't been shared on Hacker News (yet). <a href="https://github.com/${esc(key)}" style="color:var(--link)">Open on GitHub ↗</a></p></div>`; return; }
   const r = d.repo;
+  const homepage = /^https?:\/\//i.test(r.homepage || "") ? r.homepage : "";
   document.title = `${r.repo} on Hacker News - HackerGit`;
   view.innerHTML = `<div class="page">
     <div class="crumb"><a href="/">HackerGit</a> / <a href="/?q=owner:${encodeURIComponent(r.owner)}">${esc(r.owner)}</a></div>
     <div class="repohead">
       ${avatar(r.owner, 40, r.avatar)}<h1 class="mono">${esc(r.repo)}</h1>
+      ${homepage ? `<a class="chip" href="${esc(homepage)}" target="_blank" rel="noopener">Website ↗</a>` : ""}
       <a class="chip" href="https://github.com/${esc(r.repo)}" target="_blank" rel="noopener">GitHub ↗</a>
     </div>
     ${r.descr ? `<p class="descr" style="font-size:15px;margin:4px 0 0">${esc(r.descr)}</p>` : ""}
@@ -1224,7 +1226,7 @@ async function renderAbout() {
         We ask it for every story whose URL is on <code>github.com</code>, walking back through time 1,000 at a time.</li>
       <li><b>Karma</b> comes from the <a href="https://github.com/HackerNews/API">official HN API</a>, one lookup per poster,
         refreshed weekly.</li>
-      <li><b>Stars, language and descriptions</b> come from the GitHub API, when enabled.</li>
+      <li><b>Stars, language, descriptions and project websites</b> come from the GitHub API, when enabled.</li>
       <li><b>READMEs</b> are indexed too (cleaned of badges, links and code), so search finds repos by what they do,
         not just by their HN title. Untick "Include READMEs" to search names and titles only.</li>
       <li>New posts are picked up every few minutes, and points and comment counts keep updating for a few days after a post.</li>
