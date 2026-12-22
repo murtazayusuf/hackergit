@@ -50,21 +50,58 @@ def db():
     con = getattr(_local, "con", None)
     if con is None:
         try:
-            con = _pool.get_nowait()
+            con, gen = _pool.get_nowait()
         except queue.Empty:
-            con = hg.connect(readonly=True)
-        _local.con = con
+            con, gen = hg.connect(readonly=True), _pool_gen["g"]
+        _local.con, _local.gen = con, gen
     return con
+
+
+_pool_gen = {"g": 0}
 
 
 def release_db():
     con = getattr(_local, "con", None)
     if con is not None:
         _local.con = None
-        if _pool.qsize() < 64:
-            _pool.put(con)
+        # connections opened before the last drain (see wal_guard) are closed rather than reused
+        if _pool.qsize() < 64 and _local.gen == _pool_gen["g"]:
+            _pool.put((con, _local.gen))
         else:
             con.close()
+
+
+def drain_pool():
+    _pool_gen["g"] += 1
+    while True:
+        try:
+            _pool.get_nowait()[0].close()
+        except queue.Empty:
+            return
+
+
+def wal_guard():
+    """The write-ahead log can only be folded back into the database once no reader still needs its old pages.
+    If some connection never lets go, the log grows without limit (5.7 GB once) and the disk grinds the server to
+    a halt. Every few minutes old pooled connections are recycled; if the log is still over 1 GB 15 minutes
+    later, the whole service exits so systemd restarts it with nothing holding the database."""
+    wal = hg.DB_PATH + "-wal"
+    big_since = None
+    while True:
+        time.sleep(300)
+        try:
+            drain_pool()
+            size = os.path.getsize(wal) if os.path.exists(wal) else 0
+            if size < 1 << 30:
+                big_since = None
+                continue
+            big_since = big_since or time.time()
+            hg.log(f"wal_guard: write-ahead log is {size >> 20} MB")
+            if time.time() - big_since > 900:
+                hg.log("wal_guard: log is not shrinking; restarting the service")
+                os._exit(3)
+        except Exception:
+            traceback.print_exc()
 
 
 # ---------------------------------------------------------------- query building
@@ -1179,6 +1216,7 @@ def api(path, p):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "HackerGit"
+    timeout = 60  # a client that stops reading must not keep a request thread (and its database read) forever
 
     def log_message(self, fmt, *a):
         if os.environ.get("ACCESS_LOG"):
@@ -1302,6 +1340,7 @@ def main():
     if minutes > 0 or rank_minutes > 0:
         threading.Thread(target=background_process, args=(minutes, rank_minutes), daemon=True).start()
     threading.Thread(target=cache_warmer, daemon=True).start()
+    threading.Thread(target=wal_guard, daemon=True).start()
     host = os.environ.get("HOST", "0.0.0.0")
     ThreadingHTTPServer.request_queue_size = 1024  # default is 5: bursts got delayed ~1 s by connection retries
     srv = ThreadingHTTPServer((host, port), Handler)

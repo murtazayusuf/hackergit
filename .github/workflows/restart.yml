@@ -23,7 +23,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" != schedule ]; then echo down=1 >> $GITHUB_OUTPUT; exit 0; fi
           for i in 1 2 3; do
-            if curl -fsS -m 20 -o /dev/null "https://hackergit.org/healthz?watchdog=$GITHUB_RUN_ID-$i"; then echo "Site is up."; echo down=0 >> $GITHUB_OUTPUT; exit 0; fi
+            if curl -fsS -m 20 -o /dev/null "https://hackergit.org/api/stats?watchdog=$GITHUB_RUN_ID-$i"; then echo "Site is up."; echo down=0 >> $GITHUB_OUTPUT; exit 0; fi
             sleep 30
           done
           echo "::warning::Site failed 3 health checks; recovering."; echo down=1 >> $GITHUB_OUTPUT
@@ -55,6 +55,6 @@ jobs:
           fi
           for _ in $(seq 1 60); do
             sleep 10
-            if curl -fsS -m 10 -o /dev/null "https://hackergit.org/healthz?restart=$GITHUB_RUN_ID"; then echo "Site is up."; exit 0; fi
+            if curl -fsS -m 10 -o /dev/null "https://hackergit.org/api/stats?restart=$GITHUB_RUN_ID"; then echo "Site is up."; exit 0; fi
           done
           echo "::error::Site still not answering after 10 minutes."; exit 1
