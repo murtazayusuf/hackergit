@@ -1,0 +1,37 @@
+# Deletes a stopped Lightsail server that no longer serves the site (e.g. the old one after an upgrade).
+# Refuses if the server still has the site's static IP or is the one deploys go to.
+name: Delete old server
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Server to delete
+        default: hackergit
+permissions:
+  id-token: write
+  contents: read
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Delete
+        env:
+          NAME: ${{ inputs.name }}
+        run: |
+          set -euo pipefail
+          CURRENT=$(sed -n 's/^  INSTANCE: //p' .github/workflows/deploy.yml)
+          [ "$NAME" != "$CURRENT" ] || { echo "::error::$NAME is the live server"; exit 1; }
+          ON=$(aws lightsail get-static-ip --static-ip-name hackergit-ip --query 'staticIp.attachedTo' --output text)
+          [ "$NAME" != "$ON" ] || { echo "::error::$NAME still has the site's static IP"; exit 1; }
+          STATE=$(aws lightsail get-instance --instance-name "$NAME" --query 'instance.state.name' --output text)
+          [ "$STATE" = stopped ] || { echo "::error::$NAME is $STATE, not stopped"; exit 1; }
+          aws lightsail delete-instance --instance-name "$NAME" >/dev/null
+          echo "Deleted $NAME. Snapshots kept:"
+          aws lightsail get-instance-snapshots --query 'instanceSnapshots[].{name:name,state:state,gb:sizeInGb}' --output table
