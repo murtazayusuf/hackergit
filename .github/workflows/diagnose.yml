@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
-  INSTANCE: hackergit
+  INSTANCE: hackergit-2gb
 jobs:
   diagnose:
     runs-on: ubuntu-latest

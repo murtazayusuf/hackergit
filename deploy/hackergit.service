@@ -12,9 +12,9 @@ EnvironmentFile=-/etc/hackergit.env
 ExecStart=/usr/bin/python3 /opt/hackergit/server.py
 Restart=always
 RestartSec=5
-# Cap memory so a runaway process gets killed and restarted instead of freezing the whole 1 GB box.
-MemoryHigh=550M
-MemoryMax=700M
+# Cap memory so a runaway process gets killed and restarted instead of freezing the whole 2 GB box.
+MemoryHigh=1200M
+MemoryMax=1500M
 MemorySwapMax=200M
 NoNewPrivileges=true
 ProtectSystem=strict

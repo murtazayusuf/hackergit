@@ -24,7 +24,7 @@ concurrency:
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
   DOMAIN: ${{ vars.DOMAIN || 'hackergit.org' }}
-  INSTANCE: hackergit
+  INSTANCE: hackergit-2gb
   STATIC_IP: hackergit-ip
   AWS_PAGER: ""
 
@@ -88,7 +88,7 @@ jobs:
           else
             if [ -z "$BUNDLE" ]; then
               BUNDLE=$(aws lightsail get-bundles --output json | jq -r '
-                [.bundles[] | select(.isActive and .ramSizeInGb == 1
+                [.bundles[] | select(.isActive and .ramSizeInGb == 2
                   and ((.publicIpv4AddressCount // 1) >= 1)
                   and (.supportedPlatforms | index("LINUX_UNIX"))
                   and (.bundleId | test("ipv6") | not))]
