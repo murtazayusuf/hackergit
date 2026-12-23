@@ -1,0 +1,100 @@
+# One-off: move the site to a bigger server. Lightsail can't resize in place, so this snapshots the current
+# server, starts a new one from the snapshot on the bigger plan, moves the static IP over, and stops the old
+# server (kept, for rollback, until you delete it).
+name: Upgrade server
+on:
+  workflow_dispatch:
+    inputs:
+      ram_gb:
+        description: RAM of the new plan, in GB
+        default: "2"
+      new_name:
+        description: Name of the new server
+        default: hackergit-2gb
+permissions:
+  id-token: write
+  contents: read
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  OLD: hackergit
+  NEW: ${{ inputs.new_name }}
+  STATIC_IP: hackergit-ip
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Snapshot, create, switch
+        run: |
+          set -euo pipefail
+          BUNDLE=$(aws lightsail get-bundles --output json | jq -r --argjson ram "${{ inputs.ram_gb }}" '
+            [.bundles[] | select(.isActive and .ramSizeInGb == $ram
+              and ((.publicIpv4AddressCount // 1) >= 1)
+              and (.supportedPlatforms | index("LINUX_UNIX"))
+              and (.bundleId | test("ipv6") | not))]
+            | sort_by(.price) | .[0] | "\(.bundleId) \(.price)"')
+          read -r BUNDLE PRICE <<< "$BUNDLE"
+          echo "New plan: $BUNDLE (\$$PRICE/month)"
+          OLDJ=$(aws lightsail get-instance --instance-name "$OLD" --output json)
+          AZ=$(echo "$OLDJ" | jq -r .instance.location.availabilityZone)
+          KEY=$(echo "$OLDJ" | jq -r '.instance.sshKeyName // empty')
+          echo "Old: $(echo "$OLDJ" | jq -r .instance.bundleId) in $AZ, key ${KEY:-default}"
+
+          SNAP="$OLD-upgrade-$(date -u +%Y%m%d-%H%M)"
+          echo "== Snapshot $SNAP"
+          aws lightsail create-instance-snapshot --instance-name "$OLD" --instance-snapshot-name "$SNAP" >/dev/null
+          for _ in $(seq 1 240); do
+            S=$(aws lightsail get-instance-snapshot --instance-snapshot-name "$SNAP" --query 'instanceSnapshot.state' --output text)
+            [ "$S" = available ] && break
+            [ "$S" = error ] && { echo "::error::Snapshot failed"; exit 1; }
+            sleep 15
+          done
+          [ "$S" = available ] || { echo "::error::Snapshot not ready after 60 min"; exit 1; }
+          echo "Snapshot ready."
+
+          echo "== Create $NEW"
+          aws lightsail create-instances-from-snapshot --instance-names "$NEW" --availability-zone "$AZ" \
+            --instance-snapshot-name "$SNAP" --bundle-id "$BUNDLE" ${KEY:+--key-pair-name "$KEY"} >/dev/null
+          for _ in $(seq 1 60); do
+            S=$(aws lightsail get-instance --instance-name "$NEW" --query 'instance.state.name' --output text 2>/dev/null || echo pending)
+            [ "$S" = running ] && break
+            sleep 10
+          done
+          [ "$S" = running ] || { echo "::error::$NEW not running"; exit 1; }
+
+          echo "== Copy firewall"
+          PORTS=$(aws lightsail get-instance-port-states --instance-name "$OLD" --output json | jq -c '
+            [.portStates[] | {fromPort, toPort, protocol} + (if .cidrs then {cidrs} else {} end)
+              + (if .ipv6Cidrs then {ipv6Cidrs} else {} end)]')
+          aws lightsail put-instance-public-ports --instance-name "$NEW" --port-infos "$PORTS" >/dev/null
+
+          echo "== Wait for $NEW to boot"
+          NEWIP=$(aws lightsail get-instance --instance-name "$NEW" --query 'instance.publicIpAddress' --output text)
+          for _ in $(seq 1 30); do nc -z -w 5 "$NEWIP" 22 && break; sleep 10; done
+          sleep 30
+
+          echo "== Move static IP"
+          aws lightsail detach-static-ip --static-ip-name "$STATIC_IP" >/dev/null || true
+          sleep 5
+          aws lightsail attach-static-ip --static-ip-name "$STATIC_IP" --instance-name "$NEW" >/dev/null
+          aws lightsail get-static-ip --static-ip-name "$STATIC_IP" --query 'staticIp.{ip:ipAddress,on:attachedTo}' --output table
+
+          echo "== Check the site"
+          for _ in $(seq 1 60); do
+            if curl -fsS -m 15 -o /dev/null "https://hackergit.org/api/stats?upgrade=$GITHUB_RUN_ID"; then
+              echo "Site is up on $NEW."
+              echo "== Stop $OLD (kept for rollback)"
+              aws lightsail stop-instance --instance-name "$OLD" >/dev/null
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Site not answering on $NEW; moving the IP back to $OLD"
+          aws lightsail detach-static-ip --static-ip-name "$STATIC_IP" >/dev/null || true
+          sleep 5
+          aws lightsail attach-static-ip --static-ip-name "$STATIC_IP" --instance-name "$OLD" >/dev/null
+          exit 1
