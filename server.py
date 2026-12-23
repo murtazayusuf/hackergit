@@ -39,6 +39,29 @@ _cache = OrderedDict()
 _cache_lock = threading.Lock()
 _version = {"v": None, "checked": 0.0}
 CACHE_MAX = 5000
+CACHE_BYTES = 120 << 20  # the whole cache stays under ~120 MB, on a 1 GB server
+_cache_size = {"n": 0}
+
+
+def _size(body):
+    if isinstance(body, (str, bytes)):
+        return len(body) + 100
+    if isinstance(body, (tuple, list)):
+        return sum(_size(x) for x in body) + 100
+    if isinstance(body, dict):
+        return len(json.dumps(body, default=str)) + 100
+    return 100
+
+
+def _cache_put(key, v, body):
+    """Store under _cache_lock, evicting the least recently used entries past the entry and byte limits."""
+    old = _cache.pop(key, None)
+    if old is not None:
+        _cache_size["n"] -= _size(old[1])
+    _cache[key] = (v, body)
+    _cache_size["n"] += _size(body)
+    while _cache and (len(_cache) > CACHE_MAX or _cache_size["n"] > CACHE_BYTES):
+        _cache_size["n"] -= _size(_cache.popitem(last=False)[1][1])
 
 
 # Request threads are short-lived, so read connections are pooled and reused (warm caches) instead of
@@ -403,9 +426,7 @@ def cached_api(path, query):
         return None
     body = json.dumps(data, separators=(",", ":"))
     with _cache_lock:
-        _cache[key] = (v, body)
-        while len(_cache) > CACHE_MAX:
-            _cache.popitem(last=False)
+        _cache_put(key, v, body)
     return body
 
 
@@ -415,10 +436,12 @@ def cached(key, build, live=False):
     with _cache_lock:
         hit = _cache.get(key)
         if hit and hit[0] == v:
+            _cache.move_to_end(key)
             return hit[1]
     body = build()
-    with _cache_lock:
-        _cache[key] = (v, body)
+    if body is not None:
+        with _cache_lock:
+            _cache_put(key, v, body)
     return body
 
 
