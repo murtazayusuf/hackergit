@@ -13,7 +13,7 @@ Built for **hackergit.org**, in the spirit of [HackerTube](https://hackertube.or
 |---|---|---|
 | Stories linking to `github.com` (title, points, comments, author, date) | [Algolia HN Search API](https://hn.algolia.com/api) | No |
 | Poster karma | [Official HN API](https://github.com/HackerNews/API) (`/v0/user/<name>.json`) | No |
-| Stars, language, description (optional) | GitHub GraphQL API | `GITHUB_TOKEN` |
+| Stars, language, description, homepage (optional) | GitHub GraphQL API | `GITHUB_TOKEN` |
 
 No scraping of news.ycombinator.com is needed. HN publishes an official API, and Algolia runs a free full-text
 index of every HN item. HackerTube used a third route: the
@@ -39,7 +39,7 @@ Other commands: `python3 hackergit.py update | karma | github | rebuild | stats`
 | `PORT` | `8000` | HTTP port |
 | `HACKERGIT_DB` | `./data/hackergit.db` | SQLite file location (put it on a persistent disk) |
 | `UPDATE_MINUTES` | `10` | How often to pull new posts; `0` turns the updater off |
-| `GITHUB_TOKEN` | empty | A GitHub token (no scopes needed) to add stars, language and description |
+| `GITHUB_TOKEN` | empty | A GitHub token (no scopes needed) to add stars, language, description and project homepages |
 
 ## Deploy to hackergit.org
 

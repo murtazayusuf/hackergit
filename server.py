@@ -7,7 +7,7 @@ Env vars:
   PORT             port to listen on (default 8000)
   HACKERGIT_DB     path to the SQLite file (default ./data/hackergit.db)
   UPDATE_MINUTES   how often to pull new stories from HN (default 10, 0 disables)
-  GITHUB_TOKEN     optional; enables stars / language / description
+  GITHUB_TOKEN     optional; enables stars / language / description / homepage
 """
 import gzip
 import json
@@ -608,6 +608,7 @@ def page_content(path):
                 + (f" {about}" if about else ""))[:300]
         ach = ach_label(r)
         more = owner_repos(con, r)
+        homepage = r["homepage"] if r["homepage"] and re.match(r"^https?://", r["homepage"], re.I) else ""
         items = "".join(f'<li><a href="https://news.ycombinator.com/item?id={p["id"]}">{xml_esc(p["title"])}</a> '
                         f'({p["points"]:,} points, {p["comments"]:,} comments, by {xml_esc(p["author"])}, {day(p["time"])})</li>'
                         for p in posts)
@@ -616,6 +617,7 @@ def page_content(path):
                 + f'<p>{r["points"]:,} best points · {r["comments"]:,} comments · {r["subs"]} Hacker News post{"s" if r["subs"] != 1 else ""}'
                 + (f' · {r["stars"]:,} GitHub stars' if r["stars"] is not None else "")
                 + f' · <a href="https://github.com/{xml_esc(r["repo"])}">View on GitHub</a></p>'
+                + (f'<p><a href="{xml_esc(homepage)}">Project website</a></p>' if homepage else "")
                 + (f'<p><b>{xml_esc(ach[0])}</b> on Hacker News.</p>' if ach else "")
                 + f'<p><img src="{xml_esc(r["og_image"] or "https://opengraph.githubassets.com/1/" + r["repo"])}" '
                   f'alt="Social preview of {xml_esc(r["repo"])}" width="640" height="320" loading="lazy"></p>'
@@ -628,7 +630,7 @@ def page_content(path):
         ld = {"@context": "https://schema.org", "@type": "SoftwareSourceCode", "name": r["name"],
               "codeRepository": f"https://github.com/{r['repo']}", "url": url, "description": r["descr"] or r["top_title"],
               "author": {"@type": "Person", "name": r["owner"]}, "programmingLanguage": r["lang"] or None,
-              "discussionUrl": f"https://news.ycombinator.com/item?id={r['top_id']}"}
+              "discussionUrl": f"https://news.ycombinator.com/item?id={r['top_id']}", "sameAs": homepage or None}
         return (200, f"{r['repo']} on Hacker News ({r['points']:,} points) - HackerGit", desc, url, body,
                 {k: v for k, v in ld.items() if v is not None})
     m = re.fullmatch(r"/u/([^/]+)/?", path)
