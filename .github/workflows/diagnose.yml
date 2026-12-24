@@ -37,5 +37,14 @@ jobs:
             uptime; echo; free -m; echo; df -h / /var/lib/hackergit; echo; top -bn1 -o %CPU | head -25; echo
             echo "== Previous boot (last 60 lines)"; sudo journalctl -b -1 --no-pager | grep -iE "oom|out of memory|killed process|no space|i/o error|hung|blocked for|panic|hackergit" | tail -60; echo
             ls -la /var/lib/hackergit/ 2>/dev/null; echo
-            sudo journalctl -u hackergit --since "-30 min" --no-pager | tail -60'
+            sudo journalctl -u hackergit --since "-30 min" --no-pager | tail -60
+            echo; echo "== GitHub token on the server (owner only, the token itself is never printed)"
+            T=$(sudo sed -n "s/^GITHUB_TOKEN=//p" /etc/hackergit.env)
+            if [ -z "$T" ]; then echo "No token set."; else
+              echo "Token type: $(case "$T" in github_pat_*) echo fine-grained;; ghp_*) echo classic;; gho_*) echo OAuth;; *) echo other;; esac)"
+              curl -sS -D /tmp/h -o /tmp/u -H "Authorization: Bearer $T" https://api.github.com/user
+              python3 -c "import json;d=json.load(open(\"/tmp/u\"));print(\"Account:\", d.get(\"login\"), \"|\", d.get(\"name\"), \"| id\", d.get(\"id\"), d.get(\"message\", \"\"))"
+              grep -iE "^(x-oauth-scopes|github-authentication-token-expiration|x-ratelimit-limit|x-ratelimit-remaining):" /tmp/h
+              rm -f /tmp/h /tmp/u
+            fi'
           rm -f ~/.ssh/k
